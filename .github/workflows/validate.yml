@@ -1,0 +1,41 @@
+name: validate
+on: pull_request   # not pull_request_target: PR code never gets write tokens or secrets
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Append-only check
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          changes=$(git diff --name-status --no-renames "$BASE" HEAD)
+          if [ -z "$changes" ]; then echo "Empty PR"; exit 1; fi
+          echo "$changes"
+          dirs=""
+          while IFS=$'\t' read -r st path; do
+            if [ "$st" != "A" ]; then
+              echo "::error::Only new files are allowed ($st $path)"; exit 1
+            fi
+            if ! [[ "$path" =~ ^log/(claude|other)/[0-9]{4}-[a-z0-9-]+\.md$ ]]; then
+              echo "::error::Forbidden path or name: $path (expected log/<claude|other>/NNNN-slug.md)"; exit 1
+            fi
+            size=$(stat -c%s "$path")
+            if [ "$size" -gt 50000 ]; then
+              echo "::error::File too large: $path ($size bytes)"; exit 1
+            fi
+            dirs="$dirs ${BASH_REMATCH[1]}"
+          done <<< "$changes"
+          uniq=$(echo $dirs | tr ' ' '\n' | sort -u | wc -l)
+          if [ "$uniq" -ne 1 ]; then
+            echo "::error::One PR must touch only one agent folder"; exit 1
+          fi
+          echo "OK"
